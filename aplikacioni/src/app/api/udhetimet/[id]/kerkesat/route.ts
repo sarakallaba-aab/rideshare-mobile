@@ -3,7 +3,6 @@ import {
   dergoKerkesen,
   pranoKerkesen,
 } from "@/lib/kerkesat";
-import { getSql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -26,9 +25,14 @@ function pergjigju(rezultati: string) {
   };
 
   return NextResponse.json(
-    { sukses, rezultati },
     {
-      status: sukses ? 200 : statuset[rezultati] ?? 400,
+      sukses,
+      rezultati,
+    },
+    {
+      status: sukses
+        ? 200
+        : statuset[rezultati] ?? 400,
       headers,
     }
   );
@@ -37,63 +41,79 @@ function pergjigju(rezultati: string) {
 // Udhëtari dërgon kërkesën
 export async function POST(
   _request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  {
+    params,
+  }: {
+    params: Promise<{ id: string }>;
+  }
 ) {
   try {
     const { id } = await params;
+
     const rezultati = await dergoKerkesen(id);
 
     return pergjigju(rezultati);
   } catch (error) {
-    console.error("Gabim gjatë dërgimit:", error);
+    console.error(
+      "Gabim gjatë dërgimit:",
+      error
+    );
 
     return NextResponse.json(
-      { sukses: false, rezultati: "databaza" },
-      { status: 500, headers }
+      {
+        sukses: false,
+        rezultati: "databaza",
+      },
+      {
+        status: 500,
+        headers,
+      }
     );
   }
 }
 
-// Shoferi pranon kërkesën
+// Java 12 – Pranimi i sigurt nga shoferi
 export async function PATCH(
   request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  {
+    params,
+  }: {
+    params: Promise<{ id: string }>;
+  }
 ) {
   try {
     const { id } = await params;
 
-    const body = await request.json().catch(() => null);
-    const kerkesaId = body?.kerkesaId;
+    const body = await request
+      .json()
+      .catch(() => null);
 
-    if (
-      typeof kerkesaId !== "string" ||
-      !/^\d{1,18}$/.test(kerkesaId)
-    ) {
-      return pergjigju("fushe");
-    }
+    const kerkesaId =
+      typeof body?.kerkesaId === "string"
+        ? body.kerkesaId
+        : "";
 
-    const sql = getSql();
-
-    const rows = await sql`
-      SELECT id
-      FROM kerkesat
-      WHERE id = ${kerkesaId}::bigint
-        AND udhetim_id = ${id}
-    `;
-
-    if (rows.length === 0) {
-      return pergjigju("nuk_lejohet");
-    }
-
-    const rezultati = await pranoKerkesen(kerkesaId);
+    const rezultati = await pranoKerkesen(
+      id,
+      kerkesaId
+    );
 
     return pergjigju(rezultati);
   } catch (error) {
-    console.error("Gabim gjatë pranimit:", error);
+    console.error(
+      "Gabim gjatë pranimit:",
+      error
+    );
 
     return NextResponse.json(
-      { sukses: false, rezultati: "databaza" },
-      { status: 500, headers }
+      {
+        sukses: false,
+        rezultati: "databaza",
+      },
+      {
+        status: 500,
+        headers,
+      }
     );
   }
 }

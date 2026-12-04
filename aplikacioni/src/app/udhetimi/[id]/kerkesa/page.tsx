@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { gjejUdhetimin } from "@/lib/udhetimet";
 import { lexoGjendjen } from "@/lib/kerkesat";
-import DergoKerkesen from "@/components/DergoKerkesen";
+import GjendjaUdhetimit from "@/components/GjendjaUdhetimit";
 
 export const dynamic = "force-dynamic";
 
@@ -23,23 +23,17 @@ export default async function Kerkesa({
     return (
       <main>
         <h1>RideShare</h1>
+
         <p role="alert">
           Nuk u lidhëm me databazën. Provo përsëri.
         </p>
+
         <Link href="/">← Kthehu te lista</Link>
       </main>
     );
   }
 
   if (!udhetim) notFound();
-
-  const kerkesa = gjendja?.kerkesat[0];
-
-  const statuset: Record<string, string> = {
-    ne_pritje: "Në pritje",
-    pranuar: "E pranuar",
-    refuzuar: "E refuzuar",
-  };
 
   return (
     <main>
@@ -54,36 +48,22 @@ export default async function Kerkesa({
           {udhetim.nisja} – {udhetim.destinacioni}
         </h2>
 
-        <p>Ora: {udhetim.ora}</p>
         <p>Vendtakimi: {udhetim.vendtakimi}</p>
       </section>
 
       {!gjendja ? (
-        <p role="alert">
-          Duhet të kyçesh për të kërkuar vend.
-        </p>
-      ) : gjendja.roli !== "udhetar" ? (
-        <p role="alert">
-          Vetëm udhëtarët mund të dërgojnë kërkesa.
-        </p>
-      ) : kerkesa ? (
         <section>
-          <h2>Kërkesa ime</h2>
-
-          <p>
-            Statusi: <strong>{statuset[kerkesa.status]}</strong>
+          <p role="alert">
+            Duhet të kyçesh për të menaxhuar kërkesat.
           </p>
 
-          <p>Vende të lira: {gjendja.vende}</p>
-
-          <p role="status">
-            Kërkesa është ruajtur në databazë.
-          </p>
+          <Link href="/panel">
+            Kyçu në llogarinë tënde
+          </Link>
         </section>
       ) : (
-        <DergoKerkesen
-          udhetimId={id}
-          vende={gjendja.vende}
+        <GjendjaUdhetimit
+          fillimisht={gjendja}
         />
       )}
     </main>

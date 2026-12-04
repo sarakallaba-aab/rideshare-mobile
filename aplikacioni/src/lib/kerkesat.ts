@@ -21,6 +21,22 @@ export type GjendjaUdhetimit = {
   kerkesat: Kerkesa[];
 };
 
+function idUdhetimiVlefshem(id: string) {
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 100 &&
+    id.trim() === id
+  );
+}
+
+function idKerkeseVlefshem(id: string) {
+  return (
+    typeof id === "string" &&
+    /^[1-9]\d{0,17}$/.test(id)
+  );
+}
+
 // Leximi i gjendjes sipas përdoruesit të kyçur
 export async function lexoGjendjen(
   udhetimId: string
@@ -28,6 +44,7 @@ export async function lexoGjendjen(
   const profili = await profiliIm();
 
   if (!profili) return null;
+  if (!idUdhetimiVlefshem(udhetimId)) return null;
 
   const sql = getSql();
 
@@ -40,9 +57,12 @@ export async function lexoGjendjen(
       u.vendtakimi,
       u.vende,
       u.version,
-      (
-        u.shofer_id = ${profili.id}
-        AND ${profili.roli} = 'shofer'
+      COALESCE(
+        (
+          u.shofer_id = ${profili.id}
+          AND ${profili.roli} = 'shofer'
+        ),
+        FALSE
       ) AS eshte_pronari,
       COALESCE(
         (
@@ -55,7 +75,8 @@ export async function lexoGjendjen(
             ORDER BY k.created_at
           )
           FROM kerkesat k
-          JOIN profilet p ON p.github_id = k.user_id
+          JOIN profilet p
+            ON p.github_id = k.user_id
           WHERE k.udhetim_id = u.id
             AND (
               (
@@ -90,12 +111,20 @@ export async function lexoGjendjen(
 }
 
 // Dërgimi i kërkesës nga udhëtari
-export async function dergoKerkesen(udhetimId: string) {
+export async function dergoKerkesen(
+  udhetimId: string
+) {
   const profili = await profiliIm();
 
   if (!profili) return "hyr";
-  if (profili.roli !== "udhetar") return "ndaluar";
-  if (!udhetimId || udhetimId.length > 100) return "fushe";
+
+  if (profili.roli !== "udhetar") {
+    return "ndaluar";
+  }
+
+  if (!idUdhetimiVlefshem(udhetimId)) {
+    return "fushe";
+  }
 
   const sql = getSql();
 
@@ -109,6 +138,7 @@ export async function dergoKerkesen(udhetimId: string) {
         AND shofer_id <> ${profili.id}
       FOR UPDATE
     ),
+
     kerkesa_re AS (
       INSERT INTO kerkesat (
         udhetim_id,
@@ -124,6 +154,7 @@ export async function dergoKerkesen(udhetimId: string) {
       DO NOTHING
       RETURNING udhetim_id
     )
+
     UPDATE udhetimet u
     SET version = u.version + 1
     FROM kerkesa_re k
@@ -131,7 +162,9 @@ export async function dergoKerkesen(udhetimId: string) {
     RETURNING u.id
   `;
 
-  if (rows.length === 1) return "derguar";
+  if (rows.length === 1) {
+    return "derguar";
+  }
 
   const ekziston = await sql`
     SELECT id
@@ -140,30 +173,74 @@ export async function dergoKerkesen(udhetimId: string) {
       AND user_id = ${profili.id}
   `;
 
-  if (ekziston.length > 0) return "ekziston";
+  if (ekziston.length > 0) {
+    return "ekziston";
+  }
 
   return "nuk_lejohet";
 }
 
-// Java 11: Pranimi i kërkesës dhe krijimi i njoftimit
-// realizohen brenda të njëjtit operacion atomik.
-export async function pranoKerkesen(kerkesaId: string) {
+// Java 12:
+// Pranimi i sigurt dhe atomik i kërkesës.
+// Kontrollohen identiteti, roli, pronësia,
+// lidhja me udhëtimin dhe vendet e lira.
+
+export async function pranoKerkesen(
+  udhetimId: string,
+  kerkesaId: string
+) {
   const profili = await profiliIm();
 
-  if (!profili) return "hyr";
-  if (profili.roli !== "shofer") return "ndaluar";
-  if (!/^\d{1,18}$/.test(kerkesaId)) return "fushe";
+  if (!profili) {
+    return "hyr";
+  }
+
+  if (profili.roli !== "shofer") {
+    return "ndaluar";
+  }
+
+  if (
+    !idUdhetimiVlefshem(udhetimId) ||
+    !idKerkeseVlefshem(kerkesaId)
+  ) {
+    return "fushe";
+  }
 
   const sql = getSql();
+
+  // Kontrolli i pronësisë pa ekspozuar
+  // të dhënat e kërkesave të përdoruesve të tjerë.
+  const pronesia = await sql`
+    SELECT id
+    FROM udhetimet
+    WHERE id = ${udhetimId}
+      AND shofer_id = ${profili.id}
+  `;
+
+  if (pronesia.length !== 1) {
+    return "ndaluar";
+  }
+
+  // Operacioni atomik.
+  // FOR UPDATE serializon pranimet për të
+  // njëjtin udhëtim.
 
   const rows = await sql`
     WITH udhetimi AS MATERIALIZED (
       SELECT u.id
       FROM udhetimet u
-      JOIN kerkesat k ON k.udhetim_id = u.id
-      WHERE k.id = ${kerkesaId}::bigint
+      JOIN kerkesat k
+        ON k.udhetim_id = u.id
+      WHERE u.id = ${udhetimId}
+        AND k.id = ${kerkesaId}::bigint
         AND u.shofer_id = ${profili.id}
         AND u.vende > 0
+        AND EXISTS (
+          SELECT 1
+          FROM profilet p
+          WHERE p.github_id = ${profili.id}
+            AND p.roli = 'shofer'
+        )
       FOR UPDATE OF u
     ),
 
@@ -234,7 +311,9 @@ export async function pranoKerkesen(kerkesaId: string) {
     FROM udhetimi_perditesuar u
   `;
 
-  return rows.length === 1
-    ? "pranuar"
-    : "nuk_lejohet";
+  if (rows.length === 1) {
+    return "pranuar";
+  }
+
+  return "nuk_lejohet";
 }
