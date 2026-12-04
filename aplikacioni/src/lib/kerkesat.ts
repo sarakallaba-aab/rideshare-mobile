@@ -145,7 +145,8 @@ export async function dergoKerkesen(udhetimId: string) {
   return "nuk_lejohet";
 }
 
-// Pranimi i kërkesës vetëm nga shoferi pronar
+// Java 11: Pranimi i kërkesës dhe krijimi i njoftimit
+// realizohen brenda të njëjtit operacion atomik.
 export async function pranoKerkesen(kerkesaId: string) {
   const profili = await profiliIm();
 
@@ -165,6 +166,7 @@ export async function pranoKerkesen(kerkesaId: string) {
         AND u.vende > 0
       FOR UPDATE OF u
     ),
+
     kerkesa_pranuar AS (
       UPDATE kerkesat k
       SET
@@ -174,15 +176,62 @@ export async function pranoKerkesen(kerkesaId: string) {
       WHERE k.id = ${kerkesaId}::bigint
         AND k.udhetim_id = u.id
         AND k.status = 'ne_pritje'
-      RETURNING k.udhetim_id
+      RETURNING
+        k.id,
+        k.udhetim_id,
+        k.user_id
+    ),
+
+    udhetimi_perditesuar AS (
+      UPDATE udhetimet u
+      SET
+        vende = u.vende - 1,
+        version = u.version + 1
+      FROM kerkesa_pranuar k
+      WHERE u.id = k.udhetim_id
+      RETURNING
+        u.id,
+        u.vende,
+        u.version,
+        u.nisja,
+        u.destinacioni
+    ),
+
+    njoftimi_ri AS (
+      INSERT INTO njoftimet (
+        kerkesa_id,
+        user_id,
+        lloji,
+        mesazhi
+      )
+      SELECT
+        k.id,
+        k.user_id,
+        'pranuar',
+        CONCAT(
+          'Kërkesa jote për udhëtimin ',
+          u.nisja,
+          ' – ',
+          u.destinacioni,
+          ' është pranuar. Vendi yt është konfirmuar!'
+        )
+      FROM kerkesa_pranuar k
+      JOIN udhetimi_perditesuar u
+        ON u.id = k.udhetim_id
+      ON CONFLICT (kerkesa_id, lloji)
+      DO NOTHING
+      RETURNING id
     )
-    UPDATE udhetimet u
-    SET
-      vende = u.vende - 1,
-      version = u.version + 1
-    FROM kerkesa_pranuar k
-    WHERE u.id = k.udhetim_id
-    RETURNING u.id, u.vende, u.version
+
+    SELECT
+      u.id,
+      u.vende,
+      u.version,
+      (
+        SELECT COUNT(*)
+        FROM njoftimi_ri
+      ) AS njoftime_te_krijuara
+    FROM udhetimi_perditesuar u
   `;
 
   return rows.length === 1
